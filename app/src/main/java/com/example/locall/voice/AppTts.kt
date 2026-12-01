@@ -30,4 +30,13 @@ object AppTts {
         if (text.isBlank()) return
         engine(context).speak(text)
     }
+
+    /**
+     * Interrupt the current utterance. Intentionally NOT @Synchronized: speak() holds the monitor for
+     * the whole (blocking) utterance, so a synchronized stop() could never run until speech finished.
+     * It just flips the engine's volatile cancel flag, which the in-progress speak() polls.
+     */
+    fun stop() {
+        engine?.stop()
+    }
 }

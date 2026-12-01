@@ -14,6 +14,7 @@ import com.example.locall.voice.agent.data.ReviewStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 private const val TAG = "NotifCapture"
@@ -61,6 +62,13 @@ class NotificationCaptureService : NotificationListenerService() {
                 Log.w(TAG, "capture failed", t)
             }
         }
+    }
+
+    override fun onDestroy() {
+        // Without this the capture jobs (and their SupervisorJob) outlive the service instance; on a
+        // listener reconnect a fresh scope is created and the old one leaks.
+        scope.cancel()
+        super.onDestroy()
     }
 
     private fun isNoise(title: String, text: String): Boolean {

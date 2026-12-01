@@ -3,6 +3,7 @@ package com.example.locall.voice.email
 import android.content.Context
 import android.util.Log
 import com.example.locall.voice.ActionConfirmation
+import com.example.locall.voice.InferenceEngine
 import com.example.locall.voice.LlmBridge
 import com.example.locall.voice.email.cache.EmailRepository
 
@@ -17,6 +18,7 @@ private const val MAX_FOLLOWUP_TURNS = 6
 class EmailCommandHandler(
     appContext: Context,
     private val repo: EmailRepository,
+    private val engine: InferenceEngine = LlmBridge,
 ) {
 
     private val app = appContext.applicationContext
@@ -41,7 +43,7 @@ class EmailCommandHandler(
         var intent = EmailIntents.resolve(normalized)
         if (intent == null) {
             onStatus("Understanding…")
-            LlmBridge.ensureLoaded(context, onStatus)
+            engine.ensureLoaded(context, onStatus)
             // Reply/compose need field extraction with a different grammar than the general parser.
             intent = when {
                 EmailIntents.looksLikeReply(normalized) -> EmailIntentParser.parseReply(context, transcript.trim())
@@ -58,7 +60,7 @@ class EmailCommandHandler(
         // Summarising needs the on-device LLM; the fast-path (resolve) skips the load the parser path does.
         if (intent is EmailIntent.Summarize || intent is EmailIntent.SummarizeThread) {
             onStatus("Loading…")
-            LlmBridge.ensureLoaded(context, onStatus)
+            engine.ensureLoaded(context, onStatus)
         }
 
         onStatus("Connecting to Gmail…")

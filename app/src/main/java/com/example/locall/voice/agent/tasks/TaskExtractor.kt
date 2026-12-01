@@ -2,7 +2,7 @@ package com.example.locall.voice.agent.tasks
 
 import android.content.Context
 import android.util.Log
-import com.example.locall.voice.LlmBridge
+import com.example.locall.voice.InferenceEngine
 import com.example.locall.voice.ThermalGovernor
 import com.example.locall.voice.agent.data.InboxItemEntity
 import com.example.locall.voice.agent.data.TaskEntity
@@ -12,7 +12,7 @@ import com.example.locall.voice.agent.util.DateParser
 
 private const val TAG = "TaskExtractor"
 
-class TaskExtractor(private val tasks: TaskManager) {
+class TaskExtractor(private val tasks: TaskManager, private val engine: InferenceEngine) {
 
     data class Extracted(val title: String, val priority: Int, val duePhrase: String, val dueAtMs: Long?)
 
@@ -35,7 +35,7 @@ class TaskExtractor(private val tasks: TaskManager) {
         val user = "From: ${item.sender}\nSubject: ${item.title}\n\n${content.take(1800)}"
         val decodeThreads = ThermalGovernor.decodeThreads(context)
         val raw = try {
-            LlmBridge.generateText(
+            engine.generateText(
                 systemPrompt = SYSTEM, userPrompt = user,
                 temperature = 0.2f, maxTokens = 200, decodeThreads = decodeThreads,
                 tag = "inbox.extract-tasks",

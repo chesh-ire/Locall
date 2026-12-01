@@ -23,6 +23,7 @@ import com.example.locall.BuildConfig
 import com.example.locall.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -85,6 +86,9 @@ class VoiceAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         // TTS is owned by the process-scoped AppTts now, not by this service, so nothing to tear down.
+        // Cancel our scope so any in-flight launched work (confirm/listen prompts) doesn't outlive the
+        // service and leak on a reconnect.
+        scope.cancel()
         super.onDestroy()
     }
 

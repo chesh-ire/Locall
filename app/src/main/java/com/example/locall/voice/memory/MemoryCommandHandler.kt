@@ -2,10 +2,15 @@ package com.example.locall.voice.memory
 
 import android.content.Context
 import android.util.Log
+import com.example.locall.voice.InferenceEngine
+import com.example.locall.voice.LlmBridge
 
 private const val TAG = "MemoryCommandHandler"
 
-class MemoryCommandHandler(private val repo: MemoryRepository) {
+class MemoryCommandHandler(
+    private val repo: MemoryRepository,
+    private val engine: InferenceEngine = LlmBridge,
+) {
 
     /** Convenience wiring for callers that only hold a [Context] (falls back to the app-scoped repo). */
     constructor(appContext: Context) : this(MemoryRepository.get(appContext))
@@ -29,7 +34,7 @@ class MemoryCommandHandler(private val repo: MemoryRepository) {
 
     private suspend fun save(context: Context, statement: String, onStatus: (String) -> Unit): String {
         onStatus("Saving memory…")
-        com.example.locall.voice.LlmBridge.ensureLoaded(context, onStatus)
+        engine.ensureLoaded(context, onStatus)
         val extracted = MemoryExtractor.extract(context, statement)
         Log.i(TAG, "save: key=\"${extracted.key}\" value=\"${extracted.value}\"")
         return when (val r = repo.save(extracted.key, extracted.value, statement, System.currentTimeMillis())) {

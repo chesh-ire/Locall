@@ -2,6 +2,7 @@ package com.example.locall.voice.email
 
 import android.content.Context
 import android.util.Log
+import com.example.locall.voice.InferenceEngine
 import com.example.locall.voice.LlmBridge
 import com.example.locall.voice.ThermalGovernor
 import java.text.SimpleDateFormat
@@ -59,13 +60,13 @@ object ThreadSummarizer {
             "who did what, decisions, action items and dates. Plain English, no preamble."
 
     /** Full summary of an entire thread (chronological [msgs]). */
-    suspend fun summarizeFull(context: Context, msgs: List<GmailApi.ThreadFullMessage>): ThreadSummary {
+    suspend fun summarizeFull(context: Context, msgs: List<GmailApi.ThreadFullMessage>, engine: InferenceEngine = LlmBridge): ThreadSummary {
         if (msgs.isEmpty()) return ThreadSummary("There are no readable messages in this thread.")
         val chunks = chunk(msgs)
         Log.i(TAG, "summarizeFull: ${msgs.size} msgs -> ${chunks.size} chunk(s)")
         // Single chunk: one structured call straight over the raw content (no separate map pass).
-        val blocks = if (chunks.size == 1) chunks else chunks.map { mapChunk(context, it) }
-        return synthesize(context, blocks, prior = null, fallbackMsgs = msgs)
+        val blocks = if (chunks.size == 1) chunks else chunks.map { mapChunk(context, it, engine) }
+        return synthesize(context, blocks, prior = null, fallbackMsgs = msgs, engine = engine)
     }
 
     /**
@@ -76,12 +77,13 @@ object ThreadSummarizer {
         context: Context,
         prior: ThreadSummary,
         newMsgs: List<GmailApi.ThreadFullMessage>,
+        engine: InferenceEngine = LlmBridge,
     ): ThreadSummary {
         if (newMsgs.isEmpty()) return prior
         val chunks = chunk(newMsgs)
         Log.i(TAG, "update: ${newMsgs.size} new msg(s) -> ${chunks.size} chunk(s)")
-        val blocks = if (chunks.size == 1) chunks else chunks.map { mapChunk(context, it) }
-        return synthesize(context, blocks, prior = prior, fallbackMsgs = newMsgs)
+        val blocks = if (chunks.size == 1) chunks else chunks.map { mapChunk(context, it, engine) }
+        return synthesize(context, blocks, prior = prior, fallbackMsgs = newMsgs, engine = engine)
     }
 
     // ---------- deterministic chunking ----------
@@ -111,10 +113,10 @@ object ThreadSummarizer {
 
     // ---------- map ----------
 
-    private suspend fun mapChunk(context: Context, chunkText: String): String {
+    private suspend fun mapChunk(context: Context, chunkText: String, engine: InferenceEngine): String {
         val decodeThreads = ThermalGovernor.decodeThreads(context)
         return try {
-            LlmBridge.generateText(
+            engine.generateText(
                 systemPrompt = MAP_SYSTEM_PROMPT, userPrompt = chunkText,
                 temperature = 0.4f, maxTokens = MAP_MAX_TOKENS, decodeThreads = decodeThreads,
                 tag = "email-thread.map",
@@ -132,12 +134,13 @@ object ThreadSummarizer {
         blocks: List<String>,
         prior: ThreadSummary?,
         fallbackMsgs: List<GmailApi.ThreadFullMessage>,
+        engine: InferenceEngine,
     ): ThreadSummary {
         // Bound the merge input: if there are too many intermediates, pre-condense them in groups first.
         var merged = blocks
         while (merged.size > MAX_MERGE_INPUTS) {
             Log.i(TAG, "synthesize: ${merged.size} blocks > $MAX_MERGE_INPUTS — condensing in groups")
-            merged = merged.chunked(MAX_MERGE_INPUTS).map { condense(context, it) }
+            merged = merged.chunked(MAX_MERGE_INPUTS).map { condense(context, it, engine) }
         }
 
         val userPrompt = buildString {
@@ -163,12 +166,12 @@ object ThreadSummarizer {
 
         val decodeThreads = ThermalGovernor.decodeThreads(context)
         return try {
-            val raw = LlmBridge.generateText(
+            val raw = engine.generateText(
                 systemPrompt = MERGE_SYSTEM_PROMPT, userPrompt = userPrompt,
                 temperature = 0.4f, maxTokens = MERGE_MAX_TOKENS, decodeThreads = decodeThreads,
                 tag = "email-thread.synth",
             )
-            Log.i(TAG, "synthesize -> ${LlmBridge.lastStats}")
+            Log.i(TAG, "synthesize -> ${engine.lastStats}")
             parseStructured(raw) ?: ThreadSummary(raw.trim().ifBlank { fallback(fallbackMsgs) })
         } catch (t: Throwable) {
             Log.w(TAG, "synthesize failed, using plain fallback", t)
@@ -182,11 +185,11 @@ object ThreadSummarizer {
         }
     }
 
-    private suspend fun condense(context: Context, blocks: List<String>): String {
+    private suspend fun condense(context: Context, blocks: List<String>, engine: InferenceEngine): String {
         val decodeThreads = ThermalGovernor.decodeThreads(context)
         val joined = blocks.joinToString("\n\n")
         return try {
-            LlmBridge.generateText(
+            engine.generateText(
                 systemPrompt = CONDENSE_SYSTEM_PROMPT, userPrompt = joined,
                 temperature = 0.4f, maxTokens = MAP_MAX_TOKENS, decodeThreads = decodeThreads,
                 tag = "email-thread.condense",

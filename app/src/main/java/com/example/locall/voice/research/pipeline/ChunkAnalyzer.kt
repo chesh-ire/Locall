@@ -2,6 +2,7 @@ package com.example.locall.voice.research.pipeline
 
 import android.content.Context
 import android.util.Log
+import com.example.locall.voice.InferenceEngine
 import com.example.locall.voice.LlmBridge
 import com.example.locall.voice.ThermalGovernor
 
@@ -39,10 +40,10 @@ object ChunkAnalyzer {
         - <each promise or action someone committed to, who owes what; write None if there are none>
     """.trimIndent()
 
-    suspend fun analyze(context: Context, chunkText: String): Analysis {
+    suspend fun analyze(context: Context, chunkText: String, engine: InferenceEngine = LlmBridge): Analysis {
         val decodeThreads = ThermalGovernor.decodeThreads(context)
         return try {
-            val raw = LlmBridge.generateStructured(
+            val raw = engine.generateStructured(
                 systemPrompt = SYSTEM_PROMPT,
                 userPrompt = chunkText,
                 temperature = 0.3f,

@@ -33,7 +33,7 @@ class AssistantOrchestrator(appContext: Context) {
         listen: suspend (String) -> String?,
     ): Outcome {
         val recent = store.recentHistory()
-        val routed = CapabilityRouter.route(app, request, recent, onStatus)
+        val routed = CapabilityRouter.route(app, request, recent, onStatus = onStatus)
         val contextBlock = if (routed.referential) store.contextBlock() else ""
         val capability = labelFor(routed.action)
         Log.i(TAG, "run request=\"$request\" -> $capability (referential=${routed.referential})")

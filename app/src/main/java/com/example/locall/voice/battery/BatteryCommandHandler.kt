@@ -5,11 +5,15 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import android.util.Log
+import com.example.locall.voice.InferenceEngine
 import com.example.locall.voice.LlmBridge
 
 private const val TAG = "BatteryCommandHandler"
 
-class BatteryCommandHandler(appContext: Context) {
+class BatteryCommandHandler(
+    appContext: Context,
+    private val engine: InferenceEngine = LlmBridge,
+) {
 
     private val app = appContext.applicationContext
 
@@ -25,7 +29,7 @@ class BatteryCommandHandler(appContext: Context) {
         Log.i(TAG, "snapshot: ${before.describe()}")
 
         onStatus("Understanding…")
-        LlmBridge.ensureLoaded(context, onStatus)
+        engine.ensureLoaded(context, onStatus)
         val recommendations = BatteryAdvisor.advise(context, transcript, before)
         Log.i(TAG, "recommendations: ${recommendations.map { it.label }}")
 

@@ -13,7 +13,7 @@ private const val TAG = "CommandPipeline"
 
 object CommandPipeline {
 
-    private val matcher = IntentMatcher(llmFallback = ::llmFallback)
+    private val matcher = IntentMatcher(llmFallback = { transcript, onStatus -> llmFallback(transcript, onStatus = onStatus) })
 
     // Capability handlers are owned by the app's composition root (AppContainer); the pipeline just
     // resolves them per request instead of constructing/caching its own copies.
@@ -69,6 +69,7 @@ object CommandPipeline {
         confirm: suspend (String) -> Boolean = { false },
         listen: suspend (String) -> String? = { null },
         contextBlock: String = "",
+        engine: InferenceEngine = LlmBridge,
     ): String {
         if (action is CommandAction.Volume) {
             return handleVolume(appContext, action.up, mediaWasPlaying, confirm)
@@ -153,13 +154,13 @@ object CommandPipeline {
                 MemoryRepository.get(svc.applicationContext).relevantPromptBlock(action.instruction)
             }.getOrDefault("")
             val draft = try {
-                LlmBridge.generateReply(action.instruction, decodeThreads, memoryContext)
+                engine.generateReply(action.instruction, decodeThreads, memoryContext)
             } catch (t: Throwable) {
                 Log.w(TAG, "dispatch: generateReply failed", t)
                 return "couldn't draft a reply: ${t.javaClass.simpleName}"
             }
             if (draft.isEmpty()) return "AI model produced an empty reply"
-            val stats = LlmBridge.lastStats
+            val stats = engine.lastStats
             if (!confirm("type drafted reply: \"$draft\"")) return "cancelled: \"$draft\""
             val typed = svc.execute(CommandAction.TypeText(draft, append = false))
             if (!typed) return "no text field focused"
@@ -247,15 +248,15 @@ object CommandPipeline {
      * delegates here to extract the specific device action using the proven [COMMAND_SYSTEM_PROMPT].
      */
     suspend fun resolveDeviceAction(transcript: String, onStatus: (String) -> Unit): CommandAction =
-        llmFallback(transcript, onStatus)
+        llmFallback(transcript, onStatus = onStatus)
 
-    private suspend fun llmFallback(transcript: String, onStatus: (String) -> Unit): CommandAction {
+    private suspend fun llmFallback(transcript: String, engine: InferenceEngine = LlmBridge, onStatus: (String) -> Unit): CommandAction {
         val context = VoiceAccessibilityService.instance?.applicationContext ?: appContextForLlm ?: run {
             Log.w(TAG, "llmFallback: no context available, skipping LLM")
             return CommandAction.Unrecognized(transcript, "no context for LLM")
         }
         return try {
-            LlmBridge.ensureLoaded(context, onStatus)
+            engine.ensureLoaded(context, onStatus)
             val decodeThreads = ThermalGovernor.decodeThreads(context)
             Log.i(TAG, "llmFallback: thermal status=${ThermalGovernor.statusName(ThermalGovernor.status(context))} decode_threads=$decodeThreads")
             val memoryContext = runCatching {
@@ -263,9 +264,9 @@ object CommandPipeline {
             }.getOrDefault("")
             val systemPrompt = if (memoryContext.isEmpty()) COMMAND_SYSTEM_PROMPT
                 else "$memoryContext\n$COMMAND_SYSTEM_PROMPT"
-            val json = LlmBridge.generateJson(systemPrompt, transcript, decodeThreads)
+            val json = engine.generateJson(systemPrompt, transcript, decodeThreads)
             Log.i(TAG, "llmFallback: raw output: $json")
-            Log.i(TAG, "llmFallback: ${LlmBridge.lastStats}")
+            Log.i(TAG, "llmFallback: ${engine.lastStats}")
             parseCommandActionJson(json, transcript)
         } catch (t: Throwable) {
             Log.w(TAG, "llmFallback: failed", t)

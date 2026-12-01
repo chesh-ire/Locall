@@ -2,6 +2,7 @@ package com.example.locall.voice.research.pipeline
 
 import android.content.Context
 import android.util.Log
+import com.example.locall.voice.InferenceEngine
 import com.example.locall.voice.LlmBridge
 import com.example.locall.voice.ThermalGovernor
 import com.example.locall.voice.research.data.KnowledgeRepository
@@ -38,6 +39,7 @@ object ResearchAgent {
         query: String,
         onStatus: (String) -> Unit = {},
         contextBlock: String = "",
+        engine: InferenceEngine = LlmBridge,
     ): Answer {
         val repo = KnowledgeRepository.get(context)
         val corpus = repo.retrievables()
@@ -48,15 +50,15 @@ object ResearchAgent {
             )
         }
         onStatus("Loading AI model…")
-        LlmBridge.ensureLoaded(context, onStatus)
+        engine.ensureLoaded(context, onStatus)
 
         return when (classify(query)) {
             Kind.DECISIONS -> aggregate(context, query, corpus, onStatus,
-                field = { it.decisions }, kindLabel = "decisions", system = DECISIONS_SYSTEM, contextBlock = contextBlock)
+                field = { it.decisions }, kindLabel = "decisions", system = DECISIONS_SYSTEM, contextBlock = contextBlock, engine = engine)
             Kind.COMMITMENTS -> aggregate(context, query, corpus, onStatus,
-                field = { it.commitments }, kindLabel = "commitments", system = COMMITMENTS_SYSTEM, contextBlock = contextBlock)
-            Kind.WEEKLY_REPORT -> weeklyReport(context, query, corpus, onStatus, contextBlock)
-            Kind.GENERAL -> general(context, query, corpus, onStatus, contextBlock)
+                field = { it.commitments }, kindLabel = "commitments", system = COMMITMENTS_SYSTEM, contextBlock = contextBlock, engine = engine)
+            Kind.WEEKLY_REPORT -> weeklyReport(context, query, corpus, onStatus, contextBlock, engine)
+            Kind.GENERAL -> general(context, query, corpus, onStatus, contextBlock, engine)
         }
     }
 
@@ -92,6 +94,7 @@ object ResearchAgent {
         corpus: List<RetrievableChunk>,
         onStatus: (String) -> Unit,
         contextBlock: String = "",
+        engine: InferenceEngine,
     ): Answer {
         onStatus("Searching your knowledge…")
         val top = KeywordRetriever.topK(query, corpus, TOP_K)
@@ -101,7 +104,7 @@ object ResearchAgent {
         val extracts = ArrayList<Pair<String, String>>()   // citation -> relevant facts
         top.forEachIndexed { i, chunk ->
             onStatus("Reading source ${i + 1} of ${top.size}…")
-            val facts = extractRelevant(context, query, chunk); passes++
+            val facts = extractRelevant(context, query, chunk, engine); passes++
             if (facts.isNotBlank() && !facts.equals("NONE", ignoreCase = true)) {
                 extracts += chunk.citation to facts
             }
@@ -118,7 +121,7 @@ object ResearchAgent {
         var compareNotes = ""
         if (extracts.size >= 2) {
             onStatus("Comparing sources…")
-            compareNotes = runStage(context, COMPARE_SYSTEM, tagged, maxTokens = 160); passes++
+            compareNotes = runStage(context, COMPARE_SYSTEM, tagged, maxTokens = 160, engine = engine); passes++
         }
 
         onStatus("Writing answer…")
@@ -127,7 +130,7 @@ object ResearchAgent {
             append("Question: ").append(query.trim()).append("\n\nFacts:\n").append(tagged)
             if (compareNotes.isNotBlank()) append("\n\nCross-source notes:\n").append(compareNotes)
         }
-        val text = runStage(context, SYNTH_SYSTEM, synthInput, maxTokens = 300)
+        val text = runStage(context, SYNTH_SYSTEM, synthInput, maxTokens = 300, engine = engine)
             .ifBlank { tagged }
         passes++
 
@@ -136,9 +139,9 @@ object ResearchAgent {
         return Answer(text.trim(), citations, top.size, passes)
     }
 
-    private suspend fun extractRelevant(context: Context, query: String, chunk: RetrievableChunk): String {
+    private suspend fun extractRelevant(context: Context, query: String, chunk: RetrievableChunk, engine: InferenceEngine): String {
         val input = "Question: ${query.trim()}\n\nSource ${chunk.citation}:\n${chunk.text.take(PER_SOURCE_CHARS)}"
-        return runStage(context, EXTRACT_SYSTEM, input, maxTokens = 150)
+        return runStage(context, EXTRACT_SYSTEM, input, maxTokens = 150, engine = engine)
     }
 
     // ---------- aggregate (decisions / commitments) ----------
@@ -152,6 +155,7 @@ object ResearchAgent {
         kindLabel: String,
         system: String,
         contextBlock: String = "",
+        engine: InferenceEngine,
     ): Answer {
         onStatus("Gathering $kindLabel…")
         val tagged = corpus.flatMap { c -> field(c).map { "${c.citation} $it" } }
@@ -160,9 +164,9 @@ object ResearchAgent {
             return Answer("I didn't find any $kindLabel recorded in your documents.", emptyList(), corpus.size, 0)
         }
         onStatus("Consolidating $kindLabel…")
-        val (material, condensePasses) = reduceToFit(context, tagged)
+        val (material, condensePasses) = reduceToFit(context, tagged, engine)
         val input = "${ctxPrefix(contextBlock)}Question: ${query.trim()}\n\nExtracted $kindLabel:\n$material"
-        val text = runStage(context, system, input, maxTokens = 320).ifBlank { material }
+        val text = runStage(context, system, input, maxTokens = 320, engine = engine).ifBlank { material }
         return Answer(text.trim(), citations, corpus.size, condensePasses + 1)
     }
 
@@ -174,6 +178,7 @@ object ResearchAgent {
         corpus: List<RetrievableChunk>,
         onStatus: (String) -> Unit,
         contextBlock: String = "",
+        engine: InferenceEngine,
     ): Answer {
         onStatus("Collecting this week's material…")
         val cutoff = System.currentTimeMillis() - WEEK_MS
@@ -192,10 +197,10 @@ object ResearchAgent {
             return Answer("There's nothing in your knowledge base to build a report from yet.", emptyList(), 0, 0)
         }
         onStatus("Reducing…")
-        val (reduced, condensePasses) = reduceToFit(context, material)
+        val (reduced, condensePasses) = reduceToFit(context, material, engine)
         onStatus("Writing the report…")
         val input = "${ctxPrefix(contextBlock)}Request: ${query.trim()}\n\nMaterial from the user's recent documents:\n$reduced"
-        val text = runStage(context, WEEKLY_REPORT_SYSTEM, input, maxTokens = 360).ifBlank { reduced }
+        val text = runStage(context, WEEKLY_REPORT_SYSTEM, input, maxTokens = 360, engine = engine).ifBlank { reduced }
         val citations = recent.map { it.citation }.distinct()
         return Answer(text.trim(), citations, recent.size, condensePasses + 1)
     }
@@ -207,7 +212,7 @@ object ResearchAgent {
      * context window, condense them in groups first (one LLM pass per oversized group) — the same
      * hierarchical reduce the email summariser uses. Returns the material and how many LLM passes it cost.
      */
-    private suspend fun reduceToFit(context: Context, facts: List<String>): Pair<String, Int> {
+    private suspend fun reduceToFit(context: Context, facts: List<String>, engine: InferenceEngine): Pair<String, Int> {
         var items = facts
         var passes = 0
         while (items.joinToString("\n").length > REDUCE_BUDGET_CHARS && items.size > 1) {
@@ -215,7 +220,7 @@ object ResearchAgent {
             if (groups.size >= items.size) break   // can't shrink further
             items = groups.map { group ->
                 passes++
-                runStage(context, CONDENSE_SYSTEM, group.joinToString("\n"), maxTokens = 220)
+                runStage(context, CONDENSE_SYSTEM, group.joinToString("\n"), maxTokens = 220, engine = engine)
                     .ifBlank { group.joinToString("\n").take(REDUCE_BUDGET_CHARS / 2) }
             }
         }
@@ -236,10 +241,10 @@ object ResearchAgent {
         return groups
     }
 
-    private suspend fun runStage(context: Context, system: String, user: String, maxTokens: Int): String {
+    private suspend fun runStage(context: Context, system: String, user: String, maxTokens: Int, engine: InferenceEngine): String {
         val decodeThreads = ThermalGovernor.decodeThreads(context)
         return try {
-            LlmBridge.generateText(
+            engine.generateText(
                 systemPrompt = system, userPrompt = user,
                 temperature = 0.3f, maxTokens = maxTokens, decodeThreads = decodeThreads,
                 tag = "research.qa",

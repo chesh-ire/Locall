@@ -3,6 +3,7 @@ package com.example.locall.voice.agent
 import android.content.Context
 import android.util.Log
 import com.example.locall.voice.ActionConfirmation
+import com.example.locall.voice.InferenceEngine
 import com.example.locall.voice.agent.orchestrator.AgentOrchestrator
 import com.example.locall.voice.agent.orchestrator.ConversationManager
 import com.example.locall.voice.agent.orchestrator.ToolExecutor
@@ -11,10 +12,10 @@ private const val TAG = "PersonalAgent"
 
 private const val MAX_FOLLOWUP_TURNS = 8
 
-class PersonalAgentCommandHandler(appContext: Context) {
+class PersonalAgentCommandHandler(appContext: Context, engine: InferenceEngine) {
 
     private val app = appContext.applicationContext
-    private val orchestrator = AgentOrchestrator(app)
+    private val orchestrator = AgentOrchestrator(app, engine)
     private val convo = ConversationManager()
 
     suspend fun handle(

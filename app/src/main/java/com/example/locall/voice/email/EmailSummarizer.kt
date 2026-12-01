@@ -2,6 +2,7 @@ package com.example.locall.voice.email
 
 import android.content.Context
 import android.util.Log
+import com.example.locall.voice.InferenceEngine
 import com.example.locall.voice.LlmBridge
 import com.example.locall.voice.ThermalGovernor
 
@@ -24,7 +25,7 @@ object EmailSummarizer {
             "Plain conversational English, no markdown. Reply with ONLY the summary itself — start " +
             "immediately with the content, no preamble, heading, label, blank lines, or lists."
 
-    suspend fun summarize(context: Context, messages: List<GmailApi.Message>): String {
+    suspend fun summarize(context: Context, messages: List<GmailApi.Message>, engine: InferenceEngine = LlmBridge): String {
         if (messages.isEmpty()) return "You have no emails matching that."
         val block = buildString {
             messages.take(20).forEachIndexed { i, m ->
@@ -38,7 +39,7 @@ object EmailSummarizer {
             // Long-form path: nativeGenerate (generateText) STOPS at the first blank line, so when the
             // model emits a "Here's a spoken summary:" preamble + blank line the real summary is lost.
             // generateStructured does not truncate at a blank line; we then strip any leading preamble.
-            val raw = LlmBridge.generateStructured(
+            val raw = engine.generateStructured(
                 systemPrompt = SYSTEM_PROMPT, userPrompt = block,
                 temperature = 0.5f, maxTokens = 200, decodeThreads = decodeThreads,
                 tag = "email-summary.digest",
@@ -67,7 +68,7 @@ object EmailSummarizer {
     }
 
     /** Summarise one email's actual content (used for "summarise the last email"). */
-    suspend fun summarizeOne(context: Context, message: GmailApi.Message, body: String): String {
+    suspend fun summarizeOne(context: Context, message: GmailApi.Message, body: String, engine: InferenceEngine = LlmBridge): String {
         val content = body.ifBlank { message.snippet }
         val from = cleanFrom(message.from)
         val subject = message.subject.ifBlank { "(no subject)" }
@@ -77,7 +78,7 @@ object EmailSummarizer {
         return try {
             // Long-form path (not generateText) so a preamble + blank line can't truncate the summary;
             // then strip any leading preamble and fall back to plain text if only a stub came back.
-            val raw = LlmBridge.generateStructured(
+            val raw = engine.generateStructured(
                 systemPrompt = ONE_SYSTEM_PROMPT, userPrompt = prompt,
                 temperature = 0.5f, maxTokens = 200, decodeThreads = decodeThreads,
                 tag = "email-summary.one",
@@ -102,7 +103,7 @@ object EmailSummarizer {
      * index). Doing all N in one call — instead of N separate calls — removes the per-email thinking
      * pause between spoken emails, so the caller can read them back-to-back with no gaps.
      */
-    suspend fun summarizeEach(context: Context, messages: List<GmailApi.Message>): List<String> {
+    suspend fun summarizeEach(context: Context, messages: List<GmailApi.Message>, engine: InferenceEngine = LlmBridge): List<String> {
         if (messages.isEmpty()) return emptyList()
         val block = buildString {
             messages.forEachIndexed { i, m ->
@@ -113,7 +114,7 @@ object EmailSummarizer {
         }
         val decodeThreads = ThermalGovernor.decodeThreads(context)
         val raw = try {
-            LlmBridge.generateStructured(
+            engine.generateStructured(
                 systemPrompt = EACH_SYSTEM_PROMPT, userPrompt = block,
                 temperature = 0.4f, maxTokens = (messages.size * 30).coerceIn(80, 360),
                 decodeThreads = decodeThreads, tag = "email-summary.each",
@@ -147,7 +148,7 @@ object EmailSummarizer {
      * each email takes ~10s to speak (a multi-sentence summary made "review my last N" take minutes).
      * Smaller prompt (body capped at 1200) + low maxTokens also cuts LLM decode time.
      */
-    suspend fun summarizeBrief(context: Context, message: GmailApi.Message, body: String): String {
+    suspend fun summarizeBrief(context: Context, message: GmailApi.Message, body: String, engine: InferenceEngine = LlmBridge): String {
         val content = body.ifBlank { message.snippet }
         val from = cleanFrom(message.from)
         val subject = message.subject.ifBlank { "(no subject)" }
@@ -157,7 +158,7 @@ object EmailSummarizer {
         val prompt = "From: $from\nSubject: $subject\n\n${content.take(600)}"
         val decodeThreads = ThermalGovernor.decodeThreads(context)
         return try {
-            val raw = LlmBridge.generateStructured(
+            val raw = engine.generateStructured(
                 systemPrompt = BRIEF_SYSTEM_PROMPT, userPrompt = prompt,
                 temperature = 0.4f, maxTokens = 56, decodeThreads = decodeThreads,
                 tag = "email-summary.brief",

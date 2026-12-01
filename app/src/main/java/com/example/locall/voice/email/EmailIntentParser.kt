@@ -2,6 +2,7 @@ package com.example.locall.voice.email
 
 import android.content.Context
 import android.util.Log
+import com.example.locall.voice.InferenceEngine
 import com.example.locall.voice.LlmBridge
 import com.example.locall.voice.ThermalGovernor
 import org.json.JSONObject
@@ -118,13 +119,13 @@ object EmailIntentParser {
     """.trimIndent()
 
     /** Extract a Reply intent (which email to reply to + verbatim body). */
-    suspend fun parseReply(context: Context, request: String): EmailIntent {
+    suspend fun parseReply(context: Context, request: String, engine: InferenceEngine = LlmBridge): EmailIntent {
         val decodeThreads = ThermalGovernor.decodeThreads(context)
-        val raw = LlmBridge.generateWithGrammar(
+        val raw = engine.generateWithGrammar(
             systemPrompt = REPLY_SYSTEM_PROMPT, userPrompt = request, grammar = REPLY_GRAMMAR,
             temperature = 0.2f, maxTokens = 220, decodeThreads = decodeThreads,
         )
-        Log.i(TAG, "parseReply(\"$request\") -> $raw  ·  ${LlmBridge.lastStats}")
+        Log.i(TAG, "parseReply(\"$request\") -> $raw  ·  ${engine.lastStats}")
         return try {
             val o = JSONObject(raw.trim())
             val query = o.optString("query").trim().ifEmpty { "in:inbox" }
@@ -138,13 +139,13 @@ object EmailIntentParser {
     }
 
     /** Extract a Send intent (recipient/subject/body) from a compose request. */
-    suspend fun parseSend(context: Context, request: String): EmailIntent {
+    suspend fun parseSend(context: Context, request: String, engine: InferenceEngine = LlmBridge): EmailIntent {
         val decodeThreads = ThermalGovernor.decodeThreads(context)
-        val raw = LlmBridge.generateWithGrammar(
+        val raw = engine.generateWithGrammar(
             systemPrompt = SEND_SYSTEM_PROMPT, userPrompt = request, grammar = SEND_GRAMMAR,
             temperature = 0.2f, maxTokens = 220, decodeThreads = decodeThreads,
         )
-        Log.i(TAG, "parseSend(\"$request\") -> $raw  ·  ${LlmBridge.lastStats}")
+        Log.i(TAG, "parseSend(\"$request\") -> $raw  ·  ${engine.lastStats}")
         return try {
             val o = JSONObject(raw.trim())
             val to = normalizeEmail(o.optString("to").trim())
@@ -168,7 +169,7 @@ object EmailIntentParser {
             .replace(Regex("\\s+"), "")
     }
 
-    suspend fun parse(context: Context, request: String): EmailIntent {
+    suspend fun parse(context: Context, request: String, engine: InferenceEngine = LlmBridge): EmailIntent {
         // Deterministic fast-path: "review / summarise / catch me up on my last N emails" and
         // "what did I miss" are unambiguously a MULTI-email summary. The LLM frequently mislabels these
         // as read_latest (which reads only the single newest email, then stops) — pin them before the
@@ -178,11 +179,11 @@ object EmailIntentParser {
             return it
         }
         val decodeThreads = ThermalGovernor.decodeThreads(context)
-        val raw = LlmBridge.generateWithGrammar(
+        val raw = engine.generateWithGrammar(
             systemPrompt = SYSTEM_PROMPT, userPrompt = request, grammar = EMAIL_GRAMMAR,
             temperature = 0.2f, maxTokens = 80, decodeThreads = decodeThreads,
         )
-        Log.i(TAG, "parse(\"$request\") -> $raw  ·  ${LlmBridge.lastStats}")
+        Log.i(TAG, "parse(\"$request\") -> $raw  ·  ${engine.lastStats}")
         return parseJson(raw)
     }
 

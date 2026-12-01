@@ -4,7 +4,7 @@ import android.content.Context
 import android.util.Log
 import com.example.locall.voice.ActionConfirmation
 import com.example.locall.voice.CommandAction
-import com.example.locall.voice.LlmBridge
+import com.example.locall.voice.InferenceEngine
 import com.example.locall.voice.ThermalGovernor
 import com.example.locall.voice.VoiceAccessibilityService
 import com.example.locall.voice.agent.data.GoalManager
@@ -29,16 +29,16 @@ import com.example.locall.voice.email.cache.EmailRepository
 
 private const val TAG = "ToolExecutor"
 
-class ToolExecutor(context: Context) {
+class ToolExecutor(context: Context, private val engine: InferenceEngine) {
 
     private val app = context.applicationContext
     private val tasks = TaskManager.get(app)
     private val goals = GoalManager.get(app)
     private val inbox = InboxManager.get(app)
-    private val planner = PlanningEngine(tasks)
+    private val planner = PlanningEngine(tasks, engine)
     private val progress = ProgressTracker(tasks, goals)
     private val ctxBuilder = ContextBuilder(tasks, goals)
-    private val taskExtractor = TaskExtractor(tasks)
+    private val taskExtractor = TaskExtractor(tasks, engine)
     private val emailRepo = EmailRepository.get(app)
 
     data class Result(
@@ -273,7 +273,7 @@ class ToolExecutor(context: Context) {
         val intended = intent.ifBlank { askIntent(io, item.sender) ?: return Result("No reply sent.", "Okay, maybe later.") }
         val decodeThreads = ThermalGovernor.decodeThreads(app)
         val draft = try {
-            LlmBridge.generateReply(intended, decodeThreads)
+            engine.generateReply(intended, decodeThreads)
         } catch (t: Throwable) {
             return Result("Couldn't draft a reply.", "I couldn't draft that reply.")
         }
@@ -302,7 +302,7 @@ class ToolExecutor(context: Context) {
             val titles = already.joinToString("; ") { it.title }
             return Result("ℹ️ Already extracted: $titles", "I already pulled those tasks: $titles")
         }
-        io.onStatus("Loading AI model…"); LlmBridge.ensureLoaded(app, io.onStatus)
+        io.onStatus("Loading AI model…"); engine.ensureLoaded(app, io.onStatus)
         val body = messageBody(item)
         val created = taskExtractor.extract(app, item, body)
         if (created.isEmpty()) return Result("No action items found in that message.", "I didn't find anything you need to do in that message.")
@@ -315,7 +315,7 @@ class ToolExecutor(context: Context) {
         val item = resolveInbox(ref, convo) ?: return Result("I couldn't find that message.", "I couldn't find that message.")
         convo.focusMessage(item.id)
         inbox.markReviewed(item.id)
-        io.onStatus("Loading AI model…"); LlmBridge.ensureLoaded(app, io.onStatus)
+        io.onStatus("Loading AI model…"); engine.ensureLoaded(app, io.onStatus)
         val body = messageBody(item)
         val summary = if (item.source == InboxSource.GMAIL)
             EmailSummarizer.summarizeOne(
@@ -329,7 +329,7 @@ class ToolExecutor(context: Context) {
     }
 
     private suspend fun chat(text: String, convo: ConversationManager, contextBlock: String = ""): Result {
-        LlmBridge.ensureLoaded(app) {}
+        engine.ensureLoaded(app) {}
         val state = ctxBuilder.stateBlock(app, text)
         val focus = convo.focusInboxId?.let { inbox.item(it) }
         val focusBlock = focus?.let { "\nMessage in focus — from ${it.sender}, subject ${it.title}: ${it.preview.take(300)}" } ?: ""
@@ -347,7 +347,7 @@ class ToolExecutor(context: Context) {
             append("Context:\n").append(state).append(focusBlock).append(priorBlock).append("\n\nRequest: ").append(text)
         }
         val answer = try {
-            LlmBridge.generateText(system, user, temperature = 0.5f, maxTokens = 160, decodeThreads = decodeThreads).trim()
+            engine.generateText(system, user, temperature = 0.5f, maxTokens = 160, decodeThreads = decodeThreads).trim()
         } catch (t: Throwable) {
             Log.w(TAG, "chat failed", t); "I'm not sure about that."
         }.ifBlank { "I'm not sure about that." }

@@ -37,6 +37,9 @@
          manifest permission — the special access is toggled in Settings ▸ Notification access). -->
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <!-- AlarmManager alarms don't survive a reboot; this lets BootReceiver re-arm pending
+         task/deadline reminders once the device comes back up (and after an app upgrade). -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <!-- Calendar feature: read-only agenda lookups ("what meetings do I have tomorrow") are served
          straight from the system CalendarContract provider, so events from Google/Outlook/Samsung
@@ -135,6 +138,17 @@
         <receiver
             android:name=".voice.agent.follow.ReminderReceiver"
             android:exported="false" />
+
+        <!-- Re-arms pending reminders after a reboot or app upgrade (alarms are cleared by reboot). -->
+        <receiver
+            android:name=".voice.agent.follow.BootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
     </application>
 
 </manifest>

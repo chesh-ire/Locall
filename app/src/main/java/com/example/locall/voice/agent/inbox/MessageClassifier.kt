@@ -2,6 +2,7 @@ package com.example.locall.voice.agent.inbox
 
 import android.content.Context
 import android.util.Log
+import com.example.locall.voice.InferenceEngine
 import com.example.locall.voice.LlmBridge
 import com.example.locall.voice.ThermalGovernor
 import com.example.locall.voice.agent.data.InboxItemEntity
@@ -28,7 +29,7 @@ object MessageClassifier {
         Never invent facts not in the message.
     """.trimIndent()
 
-    suspend fun classify(context: Context, item: InboxItemEntity): Verdict {
+    suspend fun classify(context: Context, item: InboxItemEntity, engine: InferenceEngine = LlmBridge): Verdict {
         val user = buildString {
             append("Source: ").append(item.source).append('\n')
             append("From: ").append(item.sender.ifBlank { "unknown" }).append('\n')
@@ -37,7 +38,7 @@ object MessageClassifier {
         }
         val decodeThreads = ThermalGovernor.decodeThreads(context)
         val raw = try {
-            LlmBridge.generateText(
+            engine.generateText(
                 systemPrompt = SYSTEM, userPrompt = user,
                 temperature = 0.1f, maxTokens = 60, decodeThreads = decodeThreads,
                 tag = "inbox.classify",

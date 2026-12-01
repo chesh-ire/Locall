@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import com.example.locall.voice.CommandAction
 import com.example.locall.voice.CommandPipeline
+import com.example.locall.voice.InferenceEngine
 import com.example.locall.voice.IntentMatcher
 import com.example.locall.voice.LlmBridge
 import com.example.locall.voice.ThermalGovernor
@@ -38,6 +39,7 @@ object CapabilityRouter {
         context: Context,
         transcript: String,
         recentHistory: String,
+        engine: InferenceEngine = LlmBridge,
         onStatus: (String) -> Unit = {},
     ): Routed {
         val t = transcript.trim()
@@ -61,7 +63,7 @@ object CapabilityRouter {
             return Routed(it, referential)
         }
 
-        return classify(context, t, recentHistory, onStatus)
+        return classify(context, t, recentHistory, onStatus, engine)
     }
 
     private suspend fun classify(
@@ -69,9 +71,10 @@ object CapabilityRouter {
         transcript: String,
         recentHistory: String,
         onStatus: (String) -> Unit,
+        engine: InferenceEngine,
     ): Routed {
         return try {
-            LlmBridge.ensureLoaded(context, onStatus)
+            engine.ensureLoaded(context, onStatus)
             val decodeThreads = ThermalGovernor.decodeThreads(context)
             val user = buildString {
                 if (recentHistory.isNotBlank()) {
@@ -83,7 +86,7 @@ object CapabilityRouter {
             // the DEVICE-ACTION grammar — so the classifier could only ever emit {"action":…} and
             // never the {"capability":…} it's prompted for; every request fell through to the chat
             // default, making this whole call wasted work. CAPABILITY_GRAMMAR fixes that.)
-            val json = LlmBridge.generateWithGrammar(
+            val json = engine.generateWithGrammar(
                 systemPrompt = CLASSIFY_SYSTEM, userPrompt = user, grammar = CAPABILITY_GRAMMAR,
                 temperature = 0.1f, maxTokens = 48, decodeThreads = decodeThreads, tag = "assistant.route",
             )

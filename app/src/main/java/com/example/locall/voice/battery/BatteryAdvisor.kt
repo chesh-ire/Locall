@@ -2,6 +2,7 @@ package com.example.locall.voice.battery
 
 import android.content.Context
 import android.util.Log
+import com.example.locall.voice.InferenceEngine
 import com.example.locall.voice.LlmBridge
 import com.example.locall.voice.ThermalGovernor
 import org.json.JSONObject
@@ -42,14 +43,14 @@ object BatteryAdvisor {
         Output ONLY the JSON object, nothing else.
     """.trimIndent()
 
-    suspend fun advise(context: Context, request: String, snapshot: DeviceSnapshot): List<BatteryRecommendation> {
+    suspend fun advise(context: Context, request: String, snapshot: DeviceSnapshot, engine: InferenceEngine = LlmBridge): List<BatteryRecommendation> {
         val decodeThreads = ThermalGovernor.decodeThreads(context)
         val user = "State: ${snapshot.describe()}\nRequest: $request"
-        val raw = LlmBridge.generateWithGrammar(
+        val raw = engine.generateWithGrammar(
             systemPrompt = SYSTEM_PROMPT, userPrompt = user, grammar = GRAMMAR,
             temperature = 0.2f, maxTokens = 160, decodeThreads = decodeThreads,
         )
-        Log.i(TAG, "advise(\"$request\") -> $raw  ·  ${LlmBridge.lastStats}")
+        Log.i(TAG, "advise(\"$request\") -> $raw  ·  ${engine.lastStats}")
         return validate(parse(raw), snapshot)
     }
 
@@ -109,13 +110,14 @@ object BatteryAdvisor {
         before: DeviceSnapshot,
         after: DeviceSnapshot,
         results: List<ExecResult>,
+        engine: InferenceEngine = LlmBridge,
     ): String {
         val applied = results.filter { it.applied }.joinToString("; ") { it.detail }
         if (applied.isEmpty()) return "Nothing to change — your device is already set up to save power."
         val decodeThreads = ThermalGovernor.decodeThreads(context)
         val user = "Before: ${before.describe()}\nAfter: ${after.describe()}\nChanges applied: $applied"
         return try {
-            LlmBridge.generateText(
+            engine.generateText(
                 systemPrompt = SUMMARY_PROMPT, userPrompt = user,
                 temperature = 0.6f, maxTokens = 70, decodeThreads = decodeThreads,
             ).trim().ifEmpty { fallbackSummary(after, applied) }

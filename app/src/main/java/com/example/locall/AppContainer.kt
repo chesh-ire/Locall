@@ -3,6 +3,7 @@ package com.example.locall
 import android.app.Application
 import android.content.Context
 import android.util.Log
+import com.example.locall.voice.InferenceEngine
 import com.example.locall.voice.LlmBridge
 import com.example.locall.voice.agent.PersonalAgentCommandHandler
 import com.example.locall.voice.agent.data.GoalManager
@@ -41,6 +42,12 @@ class AppContainer(context: Context) {
 
     private val app: Context = context.applicationContext
 
+    /**
+     * The on-device LLM, behind an interface so features depend on [InferenceEngine] rather than the
+     * concrete [LlmBridge] JNI singleton. Swap this for a fake in tests.
+     */
+    val inference: InferenceEngine = LlmBridge
+
     // ---- Repositories (app-scoped single instances) ----
 
     /** Single read-through Gmail cache. Previously constructed independently in four places. */
@@ -55,12 +62,12 @@ class AppContainer(context: Context) {
 
     // ---- Command handlers (constructor-injected, lazily built on first use) ----
 
-    val memoryHandler: MemoryCommandHandler by lazy { MemoryCommandHandler(memoryRepository) }
-    val emailHandler: EmailCommandHandler by lazy { EmailCommandHandler(app, emailRepository) }
-    val musicHandler: MusicCommandHandler by lazy { MusicCommandHandler(app, musicHistoryRepository) }
-    val batteryHandler: BatteryCommandHandler by lazy { BatteryCommandHandler(app) }
+    val memoryHandler: MemoryCommandHandler by lazy { MemoryCommandHandler(memoryRepository, inference) }
+    val emailHandler: EmailCommandHandler by lazy { EmailCommandHandler(app, emailRepository, inference) }
+    val musicHandler: MusicCommandHandler by lazy { MusicCommandHandler(app, musicHistoryRepository, inference) }
+    val batteryHandler: BatteryCommandHandler by lazy { BatteryCommandHandler(app, inference) }
     val researchHandler: ResearchCommandHandler by lazy { ResearchCommandHandler(app) }
-    val agentHandler: PersonalAgentCommandHandler by lazy { PersonalAgentCommandHandler(app) }
+    val agentHandler: PersonalAgentCommandHandler by lazy { PersonalAgentCommandHandler(app, inference) }
     val calendarHandler: CalendarCommandHandler by lazy { CalendarCommandHandler(app) }
 }
 
@@ -85,9 +92,19 @@ class LocallApp : Application() {
     }
 }
 
+private var fallbackContainer: AppContainer? = null
+private val fallbackLock = Any()
+
 /**
- * Resolve the app's composition root from any [Context]. Falls back to a throwaway container if the
- * process isn't backed by [LocallApp] (e.g. an isolated test) — the leaf singletons keep it coherent.
+ * Resolve the app's composition root from any [Context]. The normal path returns [LocallApp]'s single
+ * container. If the process isn't backed by [LocallApp] (e.g. an isolated test or alternate process),
+ * we build ONE cached container rather than a fresh throwaway on every access — otherwise each call
+ * minted a new [AppContainer], re-running its handler wiring repeatedly.
  */
 val Context.appContainer: AppContainer
-    get() = (applicationContext as? LocallApp)?.container ?: AppContainer(applicationContext)
+    get() {
+        (applicationContext as? LocallApp)?.let { return it.container }
+        return synchronized(fallbackLock) {
+            fallbackContainer ?: AppContainer(applicationContext).also { fallbackContainer = it }
+        }
+    }

@@ -24,8 +24,18 @@ class PiperTts(private val context: Context) {
     private val extractedDir: File by lazy { File(context.filesDir, ASSET_DIR) }
     private val tts: OfflineTts by lazy { loadTts() }
 
+    // Set by stop() from another thread (the UI "Stop"); polled during generation and playback so a
+    // long narration can be interrupted promptly instead of running to completion.
+    @Volatile private var cancelled = false
+
+    /** Interrupt the current (or next) [speak] as soon as possible. Safe to call from any thread. */
+    fun stop() {
+        cancelled = true
+    }
+
     fun speak(text: String) {
         if (text.isBlank()) return
+        cancelled = false
         try {
             Log.i(TAG, "speak: loading tts engine (lazy init on first call)")
             val engine = tts
@@ -45,6 +55,7 @@ class PiperTts(private val context: Context) {
                 Log.w(TAG, "generated zero samples for: $text")
                 return
             }
+            if (cancelled) { Log.i(TAG, "speak: cancelled before playback"); return }
             playBlocking(audio.samples, audio.sampleRate)
             Log.i(TAG, "speak: playback finished")
         } catch (t: Throwable) {
@@ -140,14 +151,20 @@ class PiperTts(private val context: Context) {
             track.play()
             var off = 0
             while (off < samples.size) {
-                val n = track.write(samples, off, samples.size - off, AudioTrack.WRITE_BLOCKING)
+                if (cancelled) { Log.i(TAG, "playBlocking: cancelled mid-write"); return }
+                // Write a bounded chunk so a cancel is honored within ~0.5s instead of after the whole
+                // (possibly minutes-long) buffer has been queued.
+                val chunk = minOf(samples.size - off, sampleRate / 2)
+                val n = track.write(samples, off, chunk, AudioTrack.WRITE_BLOCKING)
                 if (n <= 0) { Log.w(TAG, "playBlocking: write returned $n, stopping"); break }
                 off += n
             }
             // Wait for the buffered tail to actually play out before releasing (stop() would clip it).
             val total = off
             val deadline = System.currentTimeMillis() + 2000
-            while (track.playbackHeadPosition < total && System.currentTimeMillis() < deadline) {
+            while (!cancelled && track.playbackHeadPosition < total &&
+                System.currentTimeMillis() < deadline
+            ) {
                 Thread.sleep(50)
             }
             Log.i(TAG, "playBlocking: playback drained (${track.playbackHeadPosition}/$total)")

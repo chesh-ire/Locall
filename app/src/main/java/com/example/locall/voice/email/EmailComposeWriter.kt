@@ -2,6 +2,7 @@ package com.example.locall.voice.email
 
 import android.content.Context
 import android.util.Log
+import com.example.locall.voice.InferenceEngine
 import com.example.locall.voice.LlmBridge
 import com.example.locall.voice.ThermalGovernor
 
@@ -44,34 +45,34 @@ object EmailComposeWriter {
     """.trimIndent()
 
     /** First draft: express [intent] as an email body for [brief]. */
-    suspend fun draft(context: Context, brief: ComposeBrief, intent: String): String {
+    suspend fun draft(context: Context, brief: ComposeBrief, intent: String, engine: InferenceEngine = LlmBridge): String {
         val prompt = buildString {
             append("Subject: ${brief.subject.ifBlank { "(no subject)" }}\n\n")
             append("The user wants to say: \"").append(intent.trim()).append("\"\n\n")
             append("Write the email body.")
         }
-        return generate(context, DRAFT_SYSTEM_PROMPT, prompt, fallback = intent.trim())
+        return generate(context, DRAFT_SYSTEM_PROMPT, prompt, fallback = intent.trim(), engine = engine)
     }
 
     /** Apply a follow-up [instruction] to [currentDraft]. */
-    suspend fun refine(context: Context, brief: ComposeBrief, currentDraft: String, instruction: String): String {
+    suspend fun refine(context: Context, brief: ComposeBrief, currentDraft: String, instruction: String, engine: InferenceEngine = LlmBridge): String {
         val prompt = buildString {
             append("Current draft:\n").append(currentDraft).append("\n\n")
             if (brief.subject.isNotBlank()) append("This email's subject is \"${brief.subject}\".\n\n")
             append("Instruction: ").append(instruction.trim()).append("\n\n")
             append("Write the revised email body.")
         }
-        return generate(context, REFINE_SYSTEM_PROMPT, prompt, fallback = currentDraft)
+        return generate(context, REFINE_SYSTEM_PROMPT, prompt, fallback = currentDraft, engine = engine)
     }
 
-    private suspend fun generate(context: Context, system: String, user: String, fallback: String): String {
+    private suspend fun generate(context: Context, system: String, user: String, fallback: String, engine: InferenceEngine): String {
         val decodeThreads = ThermalGovernor.decodeThreads(context)
         return try {
-            val out = LlmBridge.generateText(
+            val out = engine.generateText(
                 systemPrompt = system, userPrompt = user,
                 temperature = 0.5f, maxTokens = 220, decodeThreads = decodeThreads,
             ).let(::stripWrapping).trim()
-            Log.i(TAG, "generate -> \"$out\"  ·  ${LlmBridge.lastStats}")
+            Log.i(TAG, "generate -> \"$out\"  ·  ${engine.lastStats}")
             out.ifBlank { fallback }
         } catch (t: Throwable) {
             Log.w(TAG, "generate failed, using fallback", t)

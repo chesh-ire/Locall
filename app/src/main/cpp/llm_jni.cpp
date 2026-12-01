@@ -1,6 +1,7 @@
 #include <jni.h>
 #include <sys/resource.h>
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -33,6 +34,12 @@ void ensure_backend_init() {
 // stray caller could drive a second llama_decode on a context already in use and corrupt its KV
 // state. A lock_guard here makes that impossible regardless of which thread calls in.
 std::mutex g_inference_mutex;
+
+// Cooperative cancellation. Set from any thread (WITHOUT taking g_inference_mutex, so a cancel can
+// land while a generation holds the lock); the decode loop polls it between tokens and bails out,
+// returning whatever was produced so far. Reset at the start of each generation so a stale request
+// from an aborted previous call can't kill the next one.
+std::atomic<bool> g_cancel_requested{false};
 
 struct LlmSession {
     llama_model *model = nullptr;
@@ -166,6 +173,7 @@ std::string run_generation(
         const char *grammar, float temperature, int max_tokens, int decode_threads,
         bool stop_on_blank = true) {
     std::lock_guard<std::mutex> inference_lock(g_inference_mutex);
+    g_cancel_requested.store(false);  // arm fresh; ignore any stale request from a prior aborted call
     bool pinned = pin_current_thread_to(topology().performance_cores);
     bool prioritized = setpriority(PRIO_PROCESS, 0, -10) == 0;
 
@@ -250,6 +258,11 @@ std::string run_generation(
     std::string out;
     int generated = 0;
     for (int i = 0; i < max_tokens; i++) {
+        // Cooperative cancellation: a Stop from the UI sets g_cancel_requested; bail with partial text.
+        if (g_cancel_requested.load()) {
+            LOGI("generation cancelled after %d tokens", generated);
+            break;
+        }
         llama_token next = llama_sampler_sample(smpl, session->ctx, -1);
         if (llama_vocab_is_eog(session->vocab, next)) break;
 
@@ -421,6 +434,13 @@ Java_com_example_locall_voice_LlmBridge_nativeRelease(JNIEnv *, jobject, jlong h
     if (session->ctx) llama_free(session->ctx);
     if (session->model) llama_model_free(session->model);
     delete session;
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_locall_voice_LlmBridge_nativeRequestCancel(JNIEnv *, jobject) {
+    // Deliberately does NOT take g_inference_mutex: the point is to signal a generation that is
+    // currently running (and holding the lock). The decode loop polls this between tokens.
+    g_cancel_requested.store(true);
 }
 
 

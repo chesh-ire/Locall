@@ -1,6 +1,7 @@
 package com.example.locall.voice.music
 
 import android.util.Log
+import com.example.locall.voice.InferenceEngine
 import com.example.locall.voice.LlmBridge
 import com.example.locall.voice.ThermalGovernor
 import android.content.Context
@@ -37,13 +38,13 @@ object MusicIntentParser {
         Output ONLY the JSON object, nothing else.
     """.trimIndent()
 
-    suspend fun parse(context: Context, query: String): MusicIntent {
+    suspend fun parse(context: Context, query: String, engine: InferenceEngine = LlmBridge): MusicIntent {
         val decodeThreads = ThermalGovernor.decodeThreads(context)
-        val raw = LlmBridge.generateWithGrammar(
+        val raw = engine.generateWithGrammar(
             systemPrompt = SYSTEM_PROMPT, userPrompt = query, grammar = MUSIC_GRAMMAR,
             temperature = 0.2f, maxTokens = 80, decodeThreads = decodeThreads,
         )
-        Log.i(TAG, "parse(\"$query\") -> $raw  ·  ${LlmBridge.lastStats}")
+        Log.i(TAG, "parse(\"$query\") -> $raw  ·  ${engine.lastStats}")
         return parseJson(raw, query)
     }
 

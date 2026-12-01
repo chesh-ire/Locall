@@ -2,6 +2,7 @@ package com.example.locall.voice.email
 
 import android.content.Context
 import android.util.Log
+import com.example.locall.voice.InferenceEngine
 import com.example.locall.voice.LlmBridge
 import com.example.locall.voice.ThermalGovernor
 
@@ -38,12 +39,14 @@ object ThreadConversation {
         context: Context,
         summary: ThreadSummarizer.ThreadSummary,
         question: String,
+        engine: InferenceEngine = LlmBridge,
         fetchOriginals: suspend () -> String,
     ): String {
         val briefing = buildBriefing(summary)
         val fromSummary = generate(
             context, FROM_SUMMARY_PROMPT,
             "Thread briefing:\n$briefing\n\nQuestion: $question\nAnswer:",
+            engine,
         )
         if (fromSummary.isNotBlank() && !fromSummary.contains(NEED_ORIGINALS, ignoreCase = true)) {
             return fromSummary
@@ -60,6 +63,7 @@ object ThreadConversation {
         val fromOriginals = generate(
             context, FROM_ORIGINALS_PROMPT,
             "Original thread messages:\n${originals.take(ORIGINALS_CHAR_CAP)}\n\nQuestion: $question\nAnswer:",
+            engine,
         )
         return fromOriginals.ifBlank { "I couldn't find that in the thread." }
     }
@@ -71,10 +75,10 @@ object ThreadConversation {
         if (s.deadlines.isNotEmpty()) append("\nDeadlines: ").append(s.deadlines.joinToString("; "))
     }
 
-    private suspend fun generate(context: Context, system: String, user: String): String {
+    private suspend fun generate(context: Context, system: String, user: String, engine: InferenceEngine): String {
         val decodeThreads = ThermalGovernor.decodeThreads(context)
         return try {
-            LlmBridge.generateText(
+            engine.generateText(
                 systemPrompt = system, userPrompt = user,
                 temperature = 0.4f, maxTokens = 160, decodeThreads = decodeThreads,
             ).trim()

@@ -2,6 +2,7 @@ package com.example.locall.voice.memory
 
 import android.content.Context
 import android.util.Log
+import com.example.locall.voice.InferenceEngine
 import com.example.locall.voice.LlmBridge
 import com.example.locall.voice.ThermalGovernor
 import org.json.JSONObject
@@ -33,13 +34,13 @@ object MemoryExtractor {
 
     data class Extracted(val key: String, val value: String)
 
-    suspend fun extract(context: Context, statement: String): Extracted {
+    suspend fun extract(context: Context, statement: String, engine: InferenceEngine = LlmBridge): Extracted {
         val decodeThreads = ThermalGovernor.decodeThreads(context)
-        val raw = LlmBridge.generateWithGrammar(
+        val raw = engine.generateWithGrammar(
             systemPrompt = SYSTEM_PROMPT, userPrompt = statement, grammar = MEMORY_GRAMMAR,
             temperature = 0.2f, maxTokens = 80, decodeThreads = decodeThreads,
         )
-        Log.i(TAG, "extract(\"$statement\") -> $raw  ·  ${LlmBridge.lastStats}")
+        Log.i(TAG, "extract(\"$statement\") -> $raw  ·  ${engine.lastStats}")
         return parseJson(raw, statement)
     }
 

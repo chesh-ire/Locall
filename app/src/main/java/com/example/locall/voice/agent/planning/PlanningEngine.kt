@@ -2,7 +2,7 @@ package com.example.locall.voice.agent.planning
 
 import android.content.Context
 import android.util.Log
-import com.example.locall.voice.LlmBridge
+import com.example.locall.voice.InferenceEngine
 import com.example.locall.voice.ThermalGovernor
 import com.example.locall.voice.agent.data.GoalEntity
 import com.example.locall.voice.agent.data.TaskEntity
@@ -11,7 +11,7 @@ import com.example.locall.voice.agent.data.TaskPriority
 
 private const val TAG = "PlanningEngine"
 
-class PlanningEngine(private val tasks: TaskManager) {
+class PlanningEngine(private val tasks: TaskManager, private val engine: InferenceEngine) {
 
     data class Step(
         val title: String,
@@ -47,7 +47,7 @@ class PlanningEngine(private val tasks: TaskManager) {
         onStatus: (String) -> Unit = {},
     ): Plan {
         onStatus("Loading AI model…")
-        LlmBridge.ensureLoaded(context, onStatus)
+        engine.ensureLoaded(context, onStatus)
         onStatus("Planning…")
         val user = buildString {
             append("GOAL: ").append(goalTitle)
@@ -56,7 +56,7 @@ class PlanningEngine(private val tasks: TaskManager) {
         }
         val decodeThreads = ThermalGovernor.decodeThreads(context)
         val raw = try {
-            LlmBridge.generateText(
+            engine.generateText(
                 systemPrompt = SYSTEM, userPrompt = user,
                 temperature = 0.4f, maxTokens = 360, decodeThreads = decodeThreads,
             ).trim()

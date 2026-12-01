@@ -2,6 +2,7 @@ package com.example.locall.voice.music
 
 import android.content.Context
 import android.util.Log
+import com.example.locall.voice.InferenceEngine
 import com.example.locall.voice.LlmBridge
 import com.example.locall.voice.music.history.MusicHistoryRepository
 
@@ -10,6 +11,7 @@ private const val TAG = "MusicCommandHandler"
 class MusicCommandHandler(
     appContext: Context,
     private val history: MusicHistoryRepository,
+    private val engine: InferenceEngine = LlmBridge,
 ) {
 
     private val catalogue = MusicCatalogue(appContext)
@@ -52,7 +54,7 @@ class MusicCommandHandler(
 
         // 3. Fall back to the local LLM to split title/artist, then resolve/search again.
         onStatus("Finding music…")
-        LlmBridge.ensureLoaded(context, onStatus)
+        engine.ensureLoaded(context, onStatus)
         val intent = MusicIntentParser.parse(context, query)
         Log.i(TAG, "query=\"$query\" -> $intent")
         return play(intent, query, playViaSearch)

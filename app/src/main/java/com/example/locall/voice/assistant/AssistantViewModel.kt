@@ -3,6 +3,7 @@ package com.example.locall.voice.assistant
 import android.content.Context
 import android.util.Log
 import com.example.locall.appContainer
+import com.example.locall.voice.AppTts
 import com.example.locall.voice.SpeechRecognitionBridge
 import com.example.locall.voice.assistant.data.ChatMessageEntity
 import com.example.locall.voice.assistant.data.ConversationSession
@@ -299,6 +300,11 @@ class AssistantViewModel private constructor(appContext: Context) {
     fun cancel() {
         // Log the caller's stack so we can tell a user-tapped Stop from any programmatic cancel.
         Log.w(TAG, "LIFECYCLE cancel() called (phase=${_ui.value.phase})", Throwable("cancel() call site"))
+        // Interrupt the two things a coroutine Job.cancel() can't reach: the native decode loop (runs
+        // on the single inference thread with no suspension point) and blocking TTS playback. Both are
+        // thread-safe no-ops if nothing is active.
+        app.appContainer.inference.requestCancel()
+        AppTts.stop()
         scope.launch {
             if (_ui.value.phase == Phase.Idle) return@launch
             setPhase(Phase.Cancelling)

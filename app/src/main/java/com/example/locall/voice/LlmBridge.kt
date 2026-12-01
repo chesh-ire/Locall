@@ -5,7 +5,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-object LlmBridge {
+object LlmBridge : InferenceEngine {
 
     init {
         System.loadLibrary("locall")
@@ -39,9 +39,9 @@ object LlmBridge {
         }
     }
 
-    val isLoaded: Boolean get() = handle != 0L
+    override val isLoaded: Boolean get() = handle != 0L
 
-    suspend fun ensureLoaded(context: Context, onStatus: (String) -> Unit = {}) {
+    override suspend fun ensureLoaded(context: Context, onStatus: (String) -> Unit) {
         PerfTrace.attach(context)
         if (isLoaded) return
         loadMutex.withLock {
@@ -54,13 +54,17 @@ object LlmBridge {
         }
     }
 
-    val lastStats: String get() = nativeLastStats()
+    override val lastStats: String get() = nativeLastStats()
 
-    suspend fun generateJson(
+    override fun requestCancel() {
+        if (handle != 0L) nativeRequestCancel()
+    }
+
+    override suspend fun generateJson(
         systemPrompt: String,
         transcript: String,
-        decodeThreads: Int = 0,
-        tag: String = "json",
+        decodeThreads: Int,
+        tag: String,
     ): String {
         val req = PerfTrace.request()
         return withContext(InferenceDispatcher.dispatcher) {
@@ -73,14 +77,14 @@ object LlmBridge {
         }
     }
 
-    suspend fun generateWithGrammar(
+    override suspend fun generateWithGrammar(
         systemPrompt: String,
         userPrompt: String,
         grammar: String,
-        temperature: Float = 0.2f,
-        maxTokens: Int = 120,
-        decodeThreads: Int = 0,
-        tag: String = "grammar",
+        temperature: Float,
+        maxTokens: Int,
+        decodeThreads: Int,
+        tag: String,
     ): String {
         val req = PerfTrace.request()
         return withContext(InferenceDispatcher.dispatcher) {
@@ -92,13 +96,13 @@ object LlmBridge {
         }
     }
 
-    suspend fun generateText(
+    override suspend fun generateText(
         systemPrompt: String,
         userPrompt: String,
-        temperature: Float = 0.6f,
-        maxTokens: Int = 80,
-        decodeThreads: Int = 0,
-        tag: String = "text",
+        temperature: Float,
+        maxTokens: Int,
+        decodeThreads: Int,
+        tag: String,
     ): String {
         val req = PerfTrace.request()
         return withContext(InferenceDispatcher.dispatcher) {
@@ -117,13 +121,13 @@ object LlmBridge {
      * EOG and header stops. Used by the chunk analyzer; callers wanting single-paragraph output that
      * should stop at a blank line must keep using [generateText].
      */
-    suspend fun generateStructured(
+    override suspend fun generateStructured(
         systemPrompt: String,
         userPrompt: String,
-        temperature: Float = 0.3f,
-        maxTokens: Int = 320,
-        decodeThreads: Int = 0,
-        tag: String = "structured",
+        temperature: Float,
+        maxTokens: Int,
+        decodeThreads: Int,
+        tag: String,
     ): String {
         val req = PerfTrace.request()
         return withContext(InferenceDispatcher.dispatcher) {
@@ -135,11 +139,11 @@ object LlmBridge {
         }
     }
 
-    suspend fun generateReply(
+    override suspend fun generateReply(
         instruction: String,
-        decodeThreads: Int = 0,
-        memoryContext: String = "",
-        tag: String = "reply",
+        decodeThreads: Int,
+        memoryContext: String,
+        tag: String,
     ): String {
         val req = PerfTrace.request()
         return withContext(InferenceDispatcher.dispatcher) {
@@ -286,6 +290,7 @@ object LlmBridge {
             "user's instruction. Output ONLY the reply text, no quotes, no preamble."
 
     private external fun nativeLoad(modelPath: String): Long
+    private external fun nativeRequestCancel()
     private external fun nativeGenerate(
         handle: Long,
         systemPrompt: String,

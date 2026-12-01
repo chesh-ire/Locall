@@ -2,6 +2,7 @@ package com.example.locall.voice.agent.orchestrator
 
 import android.content.Context
 import android.util.Log
+import com.example.locall.voice.InferenceEngine
 import com.example.locall.voice.LlmBridge
 import com.example.locall.voice.ThermalGovernor
 import org.json.JSONObject
@@ -10,10 +11,10 @@ private const val TAG = "ToolRegistry"
 
 object ToolRegistry {
 
-    suspend fun resolve(context: Context, utterance: String, onStatus: (String) -> Unit): AgentTool {
+    suspend fun resolve(context: Context, utterance: String, engine: InferenceEngine = LlmBridge, onStatus: (String) -> Unit): AgentTool {
         val t = utterance.trim()
         grammar(t)?.let { Log.i(TAG, "grammar -> ${it::class.simpleName}"); return it }
-        return llm(context, t, onStatus)
+        return llm(context, t, onStatus, engine)
     }
 
     fun grammar(original: String): AgentTool? {
@@ -77,11 +78,11 @@ object ToolRegistry {
         Output ONLY the JSON object.
     """.trimIndent()
 
-    private suspend fun llm(context: Context, utterance: String, onStatus: (String) -> Unit): AgentTool {
+    private suspend fun llm(context: Context, utterance: String, onStatus: (String) -> Unit, engine: InferenceEngine): AgentTool {
         return try {
-            LlmBridge.ensureLoaded(context, onStatus)
+            engine.ensureLoaded(context, onStatus)
             val decodeThreads = ThermalGovernor.decodeThreads(context)
-            val raw = LlmBridge.generateText(
+            val raw = engine.generateText(
                 systemPrompt = SYSTEM, userPrompt = utterance,
                 temperature = 0.1f, maxTokens = 120, decodeThreads = decodeThreads,
             )
