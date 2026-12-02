@@ -86,6 +86,8 @@ class AssistantViewModel private constructor(appContext: Context) {
     private var statusMsgId: Long = -1L
     private var statusAllowed = false
     private var mediaPausedForTurn = false
+    /** Id of the assistant bubble currently being grown token-by-token, or -1 if none this request. */
+    private var streamMsgId: Long = -1L
 
     fun init() {
         if (!_ui.value.recognizerReady) {
@@ -156,12 +158,22 @@ class AssistantViewModel private constructor(appContext: Context) {
                         onStatus = { s -> postStatus(s) },
                         confirm = { desc -> onScreenConfirm(desc) },
                         listen = { prompt -> onScreenListen(prompt) },
+                        onToken = { piece -> appendStreamToken(piece) },
                     )
                 }
                 clearStatus()
                 val body = outcome.result.ifBlank { "Done." }
                 Log.i(TAG, "LIFECYCLE req#$reqId DONE normally: capability=${outcome.capability} resultLen=${body.length}")
-                addAndPersist(ChatMessage(nextId(), ChatRole.ASSISTANT, body, capability = outcome.capability))
+                val streamed = streamMsgId
+                if (streamed >= 0L) {
+                    // The answer already streamed into a bubble — snap it to the clean final text
+                    // (trimmed; any trailing stop-sequence dropped) and persist that, don't add a 2nd bubble.
+                    streamMsgId = -1L
+                    updateMessages { l -> l.map { if (it.id == streamed) it.copy(text = body, capability = outcome.capability) else it } }
+                    persist(ChatRole.ASSISTANT, body, outcome.capability)
+                } else {
+                    addAndPersist(ChatMessage(nextId(), ChatRole.ASSISTANT, body, capability = outcome.capability))
+                }
             } catch (c: kotlinx.coroutines.CancellationException) {
                 // Distinguish WHO cancelled: a user Stop sets Phase.Cancelling; anything else (scope
                 // teardown, process kill propagating, an inner coroutine) is an "external" cancel we
@@ -181,6 +193,9 @@ class AssistantViewModel private constructor(appContext: Context) {
                 addAndPersist(ChatMessage(nextId(), ChatRole.ERROR, "Something went wrong: ${t.javaClass.simpleName}"))
             } finally {
                 Log.i(TAG, "LIFECYCLE req#$reqId FINALLY: releasing foreground + phase→Idle")
+                // On cancel/error a partially-streamed bubble stays on screen as-is; clear the marker so
+                // the next request's first token starts a fresh bubble.
+                streamMsgId = -1L
                 pendingConfirm = null
                 pendingListen = null
                 if (mediaPausedForTurn && !keepPaused) runCatching { MediaPlaybackGate.resume(app) }
@@ -414,6 +429,25 @@ class AssistantViewModel private constructor(appContext: Context) {
 
     private fun resolvePromptBubbles() {
         updateMessages { list -> list.map { if (it.role == ChatRole.PROMPT && it.pending) it.copy(pending = false) else it } }
+    }
+
+    /**
+     * Append one streamed token to the in-progress assistant bubble. Invoked from the inference thread
+     * (via onToken), so it hops to the main thread. The first token drops the "thinking" status line and
+     * creates the bubble; later tokens grow it. The bubble is finalized/persisted when the request ends.
+     */
+    private fun appendStreamToken(piece: String) {
+        scope.launch {   // Main.immediate
+            if (streamMsgId < 0L) {
+                clearStatus()   // the answer is arriving — retire the transient status line
+                val m = ChatMessage(nextId(), ChatRole.ASSISTANT, piece)
+                streamMsgId = m.id
+                addMessage(m)
+            } else {
+                val id = streamMsgId
+                updateMessages { list -> list.map { if (it.id == id) it.copy(text = it.text + piece) else it } }
+            }
+        }
     }
 
     private fun postStatus(text: String) {

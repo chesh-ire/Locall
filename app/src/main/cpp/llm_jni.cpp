@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -171,7 +172,8 @@ GenerationStats g_last_stats;
 std::string run_generation(
         LlmSession *session, const std::string &system_prompt, const std::string &user_prompt,
         const char *grammar, float temperature, int max_tokens, int decode_threads,
-        bool stop_on_blank = true) {
+        bool stop_on_blank = true,
+        const std::function<void(const std::string &)> &on_token = {}) {
     std::lock_guard<std::mutex> inference_lock(g_inference_mutex);
     g_cancel_requested.store(false);  // arm fresh; ignore any stale request from a prior aborted call
     bool pinned = pin_current_thread_to(topology().performance_cores);
@@ -266,8 +268,13 @@ std::string run_generation(
         llama_token next = llama_sampler_sample(smpl, session->ctx, -1);
         if (llama_vocab_is_eog(session->vocab, next)) break;
 
-        out += token_to_piece(session->vocab, next);
+        std::string piece = token_to_piece(session->vocab, next);
+        out += piece;
         generated++;
+        // Streaming hook: hand each decoded piece to the caller as it is produced. The concatenation
+        // of emitted pieces equals the returned `out` exactly (same stop logic below), so a streaming
+        // caller and a blocking caller see identical text.
+        if (on_token && !piece.empty()) on_token(piece);
 
         if (out.find("<|start_header_id|>") != std::string::npos ||
             (stop_on_blank && out.find("\n\n") != std::string::npos)) {
@@ -379,6 +386,37 @@ Java_com_example_locall_voice_LlmBridge_nativeGenerateLong(
     std::string out = run_generation(
             session, sys_chars, user_chars, nullptr,
             temperature, maxTokens, decodeThreads, false);
+    env->ReleaseStringUTFChars(systemPrompt, sys_chars);
+    env->ReleaseStringUTFChars(userPrompt, user_chars);
+    return env->NewStringUTF(out.c_str());
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_example_locall_voice_LlmBridge_nativeGenerateStream(
+        JNIEnv *env, jobject,
+        jlong handle, jstring systemPrompt, jstring userPrompt,
+        jfloat temperature, jint maxTokens, jint decodeThreads, jobject sink) {
+    auto *session = reinterpret_cast<LlmSession *>(handle);
+    if (!session) return env->NewStringUTF("");
+
+    jclass sinkClass = env->GetObjectClass(sink);
+    jmethodID onTokenMethod = env->GetMethodID(sinkClass, "onToken", "(Ljava/lang/String;)V");
+
+    // The sink is invoked from THIS JVM thread (the single inference dispatcher thread that called in),
+    // so `env` stays valid for the whole decode — no AttachCurrentThread needed. DeleteLocalRef on every
+    // emitted string is mandatory: a long generation would otherwise overflow the local-ref table
+    // (~512 default) with one leaked jstring per token.
+    auto on_token = [&](const std::string &s) {
+        jstring js = env->NewStringUTF(s.c_str());
+        env->CallVoidMethod(sink, onTokenMethod, js);
+        env->DeleteLocalRef(js);
+    };
+
+    const char *sys_chars = env->GetStringUTFChars(systemPrompt, nullptr);
+    const char *user_chars = env->GetStringUTFChars(userPrompt, nullptr);
+    std::string out = run_generation(
+            session, sys_chars, user_chars, nullptr,
+            temperature, maxTokens, decodeThreads, true, on_token);
     env->ReleaseStringUTFChars(systemPrompt, sys_chars);
     env->ReleaseStringUTFChars(userPrompt, user_chars);
     return env->NewStringUTF(out.c_str());

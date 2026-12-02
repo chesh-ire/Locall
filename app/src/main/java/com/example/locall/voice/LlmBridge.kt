@@ -121,6 +121,33 @@ object LlmBridge : InferenceEngine {
      * EOG and header stops. Used by the chunk analyzer; callers wanting single-paragraph output that
      * should stop at a blank line must keep using [generateText].
      */
+    /** JNI target for [nativeGenerateStream]: the native decode loop calls [onToken] once per piece. */
+    fun interface TokenSink {
+        fun onToken(piece: String)
+    }
+
+    override suspend fun generateTextStreaming(
+        systemPrompt: String,
+        userPrompt: String,
+        temperature: Float,
+        maxTokens: Int,
+        decodeThreads: Int,
+        tag: String,
+        onToken: (String) -> Unit,
+    ): String {
+        val req = PerfTrace.request()
+        return withContext(InferenceDispatcher.dispatcher) {
+            check(handle != 0L) { "call load()/ensureLoaded() first" }
+            val span = PerfTrace.begin(tag, req, decodeThreads)
+            val sb = StringBuilder()
+            // Runs on this (single) inference thread; onToken must stay cheap and not re-enter inference.
+            val sink = TokenSink { piece -> sb.append(piece); onToken(piece) }
+            nativeGenerateStream(handle, systemPrompt, userPrompt, temperature, maxTokens, decodeThreads, sink)
+            PerfTrace.end(span, nativeLastMetrics())
+            sb.toString()
+        }
+    }
+
     override suspend fun generateStructured(
         systemPrompt: String,
         userPrompt: String,
@@ -316,6 +343,15 @@ object LlmBridge : InferenceEngine {
         temperature: Float,
         maxTokens: Int,
         decodeThreads: Int,
+    ): String
+    private external fun nativeGenerateStream(
+        handle: Long,
+        systemPrompt: String,
+        userPrompt: String,
+        temperature: Float,
+        maxTokens: Int,
+        decodeThreads: Int,
+        sink: TokenSink,
     ): String
     private external fun nativeRelease(handle: Long)
     private external fun nativeLastStats(): String

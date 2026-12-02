@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Perf Lab → Field → Export writes the JSON report here before sharing. -->
+    <cache-path name="perf_export" path="perf_export/" />
+</paths>

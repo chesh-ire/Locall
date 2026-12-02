@@ -35,6 +35,8 @@ import com.example.locall.voice.research.chunkperf.ChunkPerfCompare
 import com.example.locall.voice.research.chunkperf.ChunkPerfConfig
 import com.example.locall.voice.research.chunkperf.ChunkPerfRunner
 import com.example.locall.voice.research.chunkperf.data.ChunkPerfRepository
+import com.example.locall.voice.telemetry.PerfRecorder
+import com.example.locall.voice.telemetry.PerfReportExporter
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -53,7 +55,7 @@ fun PerformanceLabScreen(modifier: Modifier = Modifier) {
             selectedTabIndex = tab,
             containerColor = MaterialTheme.colorScheme.background,
         ) {
-            listOf("Run", "History", "105-Chunk").forEachIndexed { i, label ->
+            listOf("Run", "History", "105-Chunk", "Field").forEachIndexed { i, label ->
                 Tab(selected = tab == i, onClick = { tab = i }, text = { Text(label) })
             }
         }
@@ -61,7 +63,8 @@ fun PerformanceLabScreen(modifier: Modifier = Modifier) {
         when (tab) {
             0 -> RunTab()
             1 -> HistoryTab()
-            else -> ChunkPerfTab()
+            2 -> ChunkPerfTab()
+            else -> FieldTab()
         }
     }
 }
@@ -522,6 +525,89 @@ private fun HistoryTab() {
                 }
             }
         }
+    }
+}
+
+/**
+ * Passive field telemetry: every real inference is recorded automatically (see PerfRecorder), so
+ * testers just use the app and tap Export to share a JSON report — no benchmark needed.
+ */
+@Composable
+private fun FieldTab() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var summary by remember { mutableStateOf<PerfReportExporter.Summary?>(null) }
+    var recording by remember { mutableStateOf(PerfRecorder.enabled) }
+    var status by remember { mutableStateOf<String?>(null) }
+
+    suspend fun refresh() { summary = PerfReportExporter.summary(context) }
+    LaunchedEffect(Unit) { refresh() }
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        LabCard("Automatic recording") {
+            Text(
+                "Every AI request is timed in the background (speed, thermal state, battery). " +
+                    "Only numbers are stored — never what you said, emails or notifications. " +
+                    "Nothing leaves the phone unless you tap Export.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Record performance", Modifier.weight(1f))
+                Switch(
+                    checked = recording,
+                    onCheckedChange = { PerfRecorder.setEnabled(context, it); recording = it },
+                )
+            }
+        }
+
+        val s = summary
+        LabCard("Recorded on this device") {
+            if (s == null) {
+                Text("Loading…")
+            } else if (s.count == 0) {
+                Text("Nothing yet. Use the assistant normally and requests will appear here.")
+            } else {
+                Text(
+                    "${s.count} inferences since ${s.firstTs?.let { dateFmt.format(Date(it)) } ?: "—"}" +
+                        " (keeps newest ${PerfRecorder.MAX_ROWS})",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Spacer(Modifier.height(8.dp))
+                CompareRow("tag · n", "wall / prefill", "decode · hot", header = true)
+                s.byTag.forEach { t ->
+                    CompareRow(
+                        "${t.tag} · ${t.n}",
+                        "${t.medianWallMs}ms / ${fmt1(t.medianPrefillTokPerSec)} t/s",
+                        "${fmt1(t.medianDecodeTokPerSec)} t/s · ${t.hotPct}%",
+                    )
+                }
+                Text("Medians. hot = ended at thermal ≥ MODERATE.", style = MaterialTheme.typography.labelSmall)
+            }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                enabled = (s?.count ?: 0) > 0,
+                onClick = {
+                    scope.launch {
+                        val intent = runCatching { PerfReportExporter.buildShareIntent(context) }
+                            .onFailure { status = "Export failed: ${it.message}" }
+                            .getOrNull()
+                        if (intent != null) context.startActivity(intent)
+                    }
+                },
+            ) { Text("Export & share") }
+            OutlinedButton(onClick = { scope.launch { refresh() } }) { Text("Refresh") }
+            OutlinedButton(
+                enabled = (s?.count ?: 0) > 0,
+                onClick = { scope.launch { PerfReportExporter.clear(context); refresh(); status = "Cleared." } },
+            ) { Text("Clear") }
+        }
+        status?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
     }
 }
 

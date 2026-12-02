@@ -58,6 +58,29 @@ interface InferenceEngine {
         tag: String = "text",
     ): String
 
+    /**
+     * Like [generateText], but invokes [onToken] with each decoded piece as it is produced, then
+     * returns the full text. The concatenation of the [onToken] pieces equals the return value.
+     * [onToken] is called on the inference thread — callers that touch UI must hop to the main thread.
+     *
+     * The default implementation is non-streaming (runs [generateText] and emits the whole result once),
+     * so test fakes need not implement it; the production [LlmBridge] overrides it with a true per-token
+     * native stream.
+     */
+    suspend fun generateTextStreaming(
+        systemPrompt: String,
+        userPrompt: String,
+        temperature: Float = 0.5f,
+        maxTokens: Int = 160,
+        decodeThreads: Int = 0,
+        tag: String = "text.stream",
+        onToken: (String) -> Unit,
+    ): String {
+        val out = generateText(systemPrompt, userPrompt, temperature, maxTokens, decodeThreads, tag)
+        if (out.isNotEmpty()) onToken(out)
+        return out
+    }
+
     suspend fun generateStructured(
         systemPrompt: String,
         userPrompt: String,

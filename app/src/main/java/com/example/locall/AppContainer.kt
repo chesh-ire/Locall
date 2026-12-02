@@ -5,6 +5,7 @@ import android.content.Context
 import android.util.Log
 import com.example.locall.voice.InferenceEngine
 import com.example.locall.voice.LlmBridge
+import com.example.locall.voice.PerfTrace
 import com.example.locall.voice.agent.PersonalAgentCommandHandler
 import com.example.locall.voice.agent.data.GoalManager
 import com.example.locall.voice.agent.data.TaskManager
@@ -82,6 +83,8 @@ class LocallApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Passive field-perf recording starts at process start, before any inference runs.
+        PerfTrace.attach(this)
         appScope.launch {
             try {
                 LlmBridge.ensureLoaded(this@LocallApp)

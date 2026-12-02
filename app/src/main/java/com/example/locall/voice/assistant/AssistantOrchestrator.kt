@@ -31,6 +31,7 @@ class AssistantOrchestrator(appContext: Context) {
         onStatus: (String) -> Unit,
         confirm: suspend (String) -> Boolean,
         listen: suspend (String) -> String?,
+        onToken: (String) -> Unit = {},
     ): Outcome {
         val recent = store.recentHistory()
         val routed = CapabilityRouter.route(app, request, recent, onStatus = onStatus)
@@ -46,6 +47,7 @@ class AssistantOrchestrator(appContext: Context) {
             confirm = confirm,
             listen = listen,
             contextBlock = contextBlock,
+            onToken = onToken,
         )
         store.record(request, capability, result)
         return Outcome(capability, result)

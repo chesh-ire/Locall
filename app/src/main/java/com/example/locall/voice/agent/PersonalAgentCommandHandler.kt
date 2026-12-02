@@ -27,8 +27,9 @@ class PersonalAgentCommandHandler(appContext: Context, engine: InferenceEngine) 
         listen: suspend (String) -> String?,
         contextBlock: String = "",
         directChat: Boolean = false,
+        onToken: (String) -> Unit = {},
     ): String {
-        val io = ToolExecutor.Io(speak, confirm, listen, onStatus)
+        val io = ToolExecutor.Io(speak, confirm, listen, onStatus, onToken)
         val first = try {
             // contextBlock (prior cross-capability result) only grounds the opening turn; the
             // agent's own ConversationManager carries context across the follow-up turns below.

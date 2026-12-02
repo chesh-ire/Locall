@@ -52,6 +52,9 @@ class ToolExecutor(context: Context, private val engine: InferenceEngine) {
         val confirm: suspend (String) -> Boolean,
         val listen: suspend (String) -> String?,
         val onStatus: (String) -> Unit,
+        // Called with each decoded piece of a streamed answer (chat) as it is produced; default no-op
+        // for callers that don't render incrementally (e.g. the voice path, which speaks the whole result).
+        val onToken: (String) -> Unit = {},
     )
 
     suspend fun execute(tool: AgentTool, convo: ConversationManager, io: Io, contextBlock: String = ""): Result = when (tool) {
@@ -68,7 +71,7 @@ class ToolExecutor(context: Context, private val engine: InferenceEngine) {
         is AgentTool.ReplyTo -> reply(tool, convo, io)
         is AgentTool.ExtractTasks -> extractTasks(tool.ref, convo, io)
         is AgentTool.DiscussMessage -> discuss(tool.ref, convo, io)
-        is AgentTool.Chat -> chat(tool.text, convo, contextBlock)
+        is AgentTool.Chat -> chat(tool.text, convo, io, contextBlock)
         is AgentTool.Unknown -> Result("I didn't catch what you'd like me to do.")
     }
 
@@ -328,7 +331,7 @@ class ToolExecutor(context: Context, private val engine: InferenceEngine) {
         return Result("${item.sender} — ${item.title}\n$summary", spoken, continueConversation = true)
     }
 
-    private suspend fun chat(text: String, convo: ConversationManager, contextBlock: String = ""): Result {
+    private suspend fun chat(text: String, convo: ConversationManager, io: Io, contextBlock: String = ""): Result {
         engine.ensureLoaded(app) {}
         val state = ctxBuilder.stateBlock(app, text)
         val focus = convo.focusInboxId?.let { inbox.item(it) }
@@ -347,7 +350,12 @@ class ToolExecutor(context: Context, private val engine: InferenceEngine) {
             append("Context:\n").append(state).append(focusBlock).append(priorBlock).append("\n\nRequest: ").append(text)
         }
         val answer = try {
-            engine.generateText(system, user, temperature = 0.5f, maxTokens = 160, decodeThreads = decodeThreads).trim()
+            // Stream the answer token-by-token to the UI (io.onToken). With the default no-op sink
+            // (voice path) this behaves exactly like the old blocking generateText — same text, same cost.
+            engine.generateTextStreaming(
+                system, user, temperature = 0.5f, maxTokens = 160,
+                decodeThreads = decodeThreads, tag = "chat", onToken = io.onToken,
+            ).trim()
         } catch (t: Throwable) {
             Log.w(TAG, "chat failed", t); "I'm not sure about that."
         }.ifBlank { "I'm not sure about that." }

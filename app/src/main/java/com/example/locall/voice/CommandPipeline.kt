@@ -70,6 +70,7 @@ object CommandPipeline {
         listen: suspend (String) -> String? = { null },
         contextBlock: String = "",
         engine: InferenceEngine = LlmBridge,
+        onToken: (String) -> Unit = {},
     ): String {
         if (action is CommandAction.Volume) {
             return handleVolume(appContext, action.up, mediaWasPlaying, confirm)
@@ -122,7 +123,7 @@ object CommandPipeline {
         }
         if (action is CommandAction.Agent) {
             val speak: (String) -> Unit = { text -> AppTts.speak(appContext, text) }
-            return agent(appContext).handle(appContext, action.transcript, onStatus, confirm, speak, listen, contextBlock, action.directChat)
+            return agent(appContext).handle(appContext, action.transcript, onStatus, confirm, speak, listen, contextBlock, action.directChat, onToken)
         }
 
         val svc = VoiceAccessibilityService.instance

@@ -6,6 +6,7 @@ import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
 import android.util.Log
+import com.example.locall.voice.telemetry.PerfRecorder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -46,6 +47,7 @@ object PerfTrace {
     /** Call once with any Context so thermal state can be read on every inference. */
     fun attach(context: Context) {
         if (appContext == null) appContext = context.applicationContext
+        PerfRecorder.attach(context)
     }
 
     // Cumulative totals per tag, so a single line also shows the running cost of a flow.
@@ -99,6 +101,14 @@ object PerfTrace {
         val n = counts.getOrPut(span.tag) { AtomicInteger() }.incrementAndGet()
         val cumW = cumWallMs.getOrPut(span.tag) { AtomicLong() }.addAndGet(wallMs)
         val cumC = cumCpuMs.getOrPut(span.tag) { AtomicLong() }.addAndGet(cpuMs)
+
+        // Persist for field reports (Perf Lab → Field → Export). Async; never blocks inference.
+        PerfRecorder.record(
+            tag = span.tag, wallMs = wallMs, queueMs = queueMs, cpuMs = cpuMs,
+            decodeThreads = span.decodeThreads, metricsCsv = metricsCsv,
+            thermalStart = span.thermalStatus, thermalEnd = readThermalStatus(),
+            headroomStart = span.headroomStart, headroomEnd = headroomEnd,
+        )
 
         val tokPart = formatTokens(metricsCsv)
         val line = buildString {
