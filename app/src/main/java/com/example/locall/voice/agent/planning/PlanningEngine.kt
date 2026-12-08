@@ -55,11 +55,25 @@ class PlanningEngine(private val tasks: TaskManager, private val engine: Inferen
             append("\nHORIZON: ").append(horizonDays).append(" days")
         }
         val decodeThreads = ThermalGovernor.decodeThreads(context)
+        // Stream the decode and surface each step in the status line as soon as its line completes,
+        // instead of a static "Planning…" for the whole ~360-token decode. (Status, not a chat bubble:
+        // the raw "STEP: … | DAY: …" format isn't presentable, and the confirm prompt follows.)
+        val partial = StringBuilder()
+        var shownSteps = 0
         val raw = try {
-            engine.generateText(
+            engine.generateTextStreaming(
                 systemPrompt = SYSTEM, userPrompt = user,
-                temperature = 0.4f, maxTokens = 360, decodeThreads = decodeThreads,
-            ).trim()
+                temperature = 0.4f, maxTokens = 360, decodeThreads = decodeThreads, tag = "plan",
+            ) { piece ->
+                partial.append(piece)
+                if ('\n' !in piece) return@generateTextStreaming
+                val done = partial.substring(0, partial.lastIndexOf("\n"))
+                val steps = parse(done, horizonDays)
+                if (steps.size > shownSteps) {
+                    shownSteps = steps.size
+                    onStatus("Planning…\n" + steps.mapIndexed { i, s -> "${i + 1}. ${s.title}" }.joinToString("\n"))
+                }
+            }.trim()
         } catch (t: Throwable) {
             Log.w(TAG, "propose failed", t); ""
         }

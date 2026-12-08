@@ -66,6 +66,21 @@ object CapabilityRouter {
         return classify(context, t, recentHistory, onStatus, engine)
     }
 
+    /**
+     * Startup warm-up: one tiny classifier run right after the model loads. It spins up the inference
+     * thread pool and leaves CLASSIFY_SYSTEM's tokens resident in the KV cache, so the first real
+     * routing call reuses that prefix instead of prefilling it (see run_generation's prefix reuse).
+     * Output is discarded; tagged "warmup" so field telemetry can exclude it.
+     */
+    suspend fun warmUp(context: Context, engine: InferenceEngine) {
+        engine.ensureLoaded(context)
+        engine.generateWithGrammar(
+            systemPrompt = CLASSIFY_SYSTEM, userPrompt = "Request: hi", grammar = CAPABILITY_GRAMMAR,
+            temperature = 0.1f, maxTokens = 8, decodeThreads = ThermalGovernor.decodeThreads(context),
+            tag = "warmup",
+        )
+    }
+
     private suspend fun classify(
         context: Context,
         transcript: String,

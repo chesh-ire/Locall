@@ -100,7 +100,10 @@ class WakeWordService : Service() {
                 val score = detector.feed(chunk)
                 if (score != null && score > maxScoreWindow) maxScoreWindow = score
                 if (chunkCount % 12L == 0L) {
-                    android.util.Log.i("WakeWord", "peak score last ~1s = $maxScoreWindow")
+                    android.util.Log.i(
+                        "WakeWord",
+                        "peak score last ~1s = $maxScoreWindow rms=${detector.lastRms.toInt()} gated=${detector.gatedChunks}/$chunkCount",
+                    )
                     maxScoreWindow = 0f
                 }
                 if (chunkCount < cooldownUntilChunks) continue

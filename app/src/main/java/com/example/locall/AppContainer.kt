@@ -10,6 +10,7 @@ import com.example.locall.voice.agent.PersonalAgentCommandHandler
 import com.example.locall.voice.agent.data.GoalManager
 import com.example.locall.voice.agent.data.TaskManager
 import com.example.locall.voice.agent.inbox.InboxManager
+import com.example.locall.voice.assistant.CapabilityRouter
 import com.example.locall.voice.assistant.data.ConversationRepository
 import com.example.locall.voice.battery.BatteryCommandHandler
 import com.example.locall.voice.calendar.CalendarCommandHandler
@@ -87,9 +88,17 @@ class LocallApp : Application() {
         PerfTrace.attach(this)
         appScope.launch {
             try {
-                LlmBridge.ensureLoaded(this@LocallApp)
+                container.inference.ensureLoaded(this@LocallApp)
             } catch (t: Throwable) {
                 Log.w("LocallApp", "LLM warm-up preload failed; will load lazily on first use", t)
+                return@launch
+            }
+            // Prime the thread pool + leave the router's system prompt resident in KV so the first
+            // classify call skips its prefill. Best-effort: a failure here only costs that saving.
+            try {
+                CapabilityRouter.warmUp(this@LocallApp, container.inference)
+            } catch (t: Throwable) {
+                Log.w("LocallApp", "LLM warm-up prefill failed (harmless)", t)
             }
         }
     }

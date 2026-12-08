@@ -26,11 +26,15 @@ object ThermalGovernor {
         return runCatching { pm.getThermalHeadroom(forecastSeconds) }.getOrDefault(Float.NaN)
     }
 
+    /**
+     * Production decode thread count. Cool cap is 3 (not 4): measured on the 8 Elite, 3 threads costs
+     * ~17% less CPU-work per token for ~9% slower decode at equal peak temperature — an efficiency
+     * choice. Keep in step with `suggested_decode_threads` in cpu_topology.cpp.
+     */
     fun decodeThreadsFor(status: Int): Int = when {
         status >= PowerManager.THERMAL_STATUS_SEVERE -> 1
         status == PowerManager.THERMAL_STATUS_MODERATE -> 2
-        status == PowerManager.THERMAL_STATUS_LIGHT -> 3
-        else -> 4
+        else -> 3
     }
 
     fun statusName(status: Int): String = when (status) {
